@@ -120,7 +120,14 @@ def assert_var_names_equal(
 
 
 def _assert_frame_equal(
-    left, right, sort=False, promote_precicion=False, *args, **kwargs
+    left,
+    right,
+    sort=False,
+    promote_precicion=False,
+    rtol=None,
+    atol=None,
+    *args,
+    **kwargs,
 ):
     if sort:
         left, right = left.sort_index(inplace=False), right.sort_index(inplace=False)
@@ -129,11 +136,15 @@ def _assert_frame_equal(
             right.sort_index(axis=1, inplace=False),
         )
 
+    tolerances = {}
     if promote_precicion:
         left, right = _promote_dtypes(left, right)
-        assert_frame_equal(left, right, *args, check_exact=False, atol=1e-3, **kwargs)
-    else:
-        assert_frame_equal(left, right, *args, **kwargs)
+        tolerances = {"check_exact": False, "atol": 1e-3}
+    if rtol is not None:
+        tolerances.update(check_exact=False, rtol=rtol)
+    if atol is not None:
+        tolerances.update(check_exact=False, atol=atol)
+    assert_frame_equal(left, right, *args, **{**tolerances, **kwargs})
 
 
 def assert_annotation_frame_equal(
@@ -142,6 +153,8 @@ def assert_annotation_frame_equal(
     right: AnnotationObjectOrPathLike,
     sort=False,
     promote_precicion=False,
+    rtol=None,
+    atol=None,
     *args,
     **kwargs,
 ):
@@ -160,6 +173,8 @@ def assert_annotation_frame_equal(
             *args,
             sort=sort,
             promote_precicion=promote_precicion,
+            rtol=rtol,
+            atol=atol,
             **kwargs,
         )
     except AssertionError as e:
@@ -176,6 +191,8 @@ def assert_annotation_frame_equal(
                     *args,
                     sort=sort,
                     promote_precicion=promote_precicion,
+                    rtol=rtol,
+                    atol=atol,
                     **kwargs,
                 )
     except AssertionError as e:
@@ -183,7 +200,9 @@ def assert_annotation_frame_equal(
         raise
 
 
-def _assert_layer_equal(left, right):
+def _assert_layer_equal(left, right, rtol=None, atol=None):
+    rtol = 1e-5 if rtol is None else rtol
+    atol = 0 if atol is None else atol
     if issparse(left):
         if not issparse(right):
             raise AssertionError("Layers differ:\n[left]: sparse\n[right]: not sparse")
@@ -201,7 +220,8 @@ def _assert_layer_equal(left, right):
         np.testing.assert_allclose(
             left.data,
             right.data,
-            rtol=1e-5,
+            rtol=rtol,
+            atol=atol,
             err_msg="Layers data differs.",
             equal_nan=True,
         )
@@ -209,18 +229,26 @@ def _assert_layer_equal(left, right):
         if issparse(right):
             raise AssertionError("Layers differ:\n[left]: not sparse\n[right]: sparse")
         np.testing.assert_allclose(
-            left, right, rtol=1e-5, err_msg="Layers data differs.", equal_nan=True
+            left,
+            right,
+            rtol=rtol,
+            atol=atol,
+            err_msg="Layers data differs.",
+            equal_nan=True,
         )
 
 
 def assert_layers_equal(
-    left: AnnotationObjectOrPathLike, right: AnnotationObjectOrPathLike
+    left: AnnotationObjectOrPathLike,
+    right: AnnotationObjectOrPathLike,
+    rtol=None,
+    atol=None,
 ):
     left, right = _read_if_needed(left), _read_if_needed(right)
     _assert_same_annotation_object_class(left, right)
     if left.raw is not None:
         try:
-            _assert_layer_equal(left.raw, right.raw)
+            _assert_layer_equal(left.raw, right.raw, rtol=rtol, atol=atol)
         except AssertionError as e:
             e.add_note(".raw is different")
             raise
@@ -231,7 +259,7 @@ def assert_layers_equal(
             )
     if left.X is not None or right.X is not None:
         try:
-            _assert_layer_equal(left.X, right.X)
+            _assert_layer_equal(left.X, right.X, rtol=rtol, atol=atol)
         except AssertionError as e:
             e.add_note("X is different.")
             raise
@@ -241,18 +269,25 @@ def assert_layers_equal(
         ), f"Available layers differ:\n[left]:{left.layers}\n[right]:{right.layers}"
         for layer_name, layer in left.layers.items():
             try:
-                _assert_layer_equal(layer, right.layers[layer_name])
+                _assert_layer_equal(
+                    layer, right.layers[layer_name], rtol=rtol, atol=atol
+                )
             except AssertionError as e:
                 e.add_note(f"Layer {layer_name} is different")
                 raise
     if isinstance(left, MuData):
         assert_mudata_modality_keys_equal(left, right)
         for mod_name, modality in left.mod.items():
-            assert_layers_equal(modality, right[mod_name])
+            assert_layers_equal(modality, right[mod_name], rtol=rtol, atol=atol)
 
 
 def assert_multidimensional_annotation_equal(
-    annotation_attr: Literal["obsm", "varm"], left, right, sort=False
+    annotation_attr: Literal["obsm", "varm"],
+    left,
+    right,
+    sort=False,
+    rtol=None,
+    atol=None,
 ):
     if annotation_attr not in ("obsm", "varm"):
         raise ValueError("annotation_attr should be 'obsm', or 'varm'")
@@ -269,9 +304,9 @@ def assert_multidimensional_annotation_equal(
 
     @_assert_multidimensional_value_equal.register(np.ndarray)
     @_assert_multidimensional_value_equal.register(spmatrix)
-    def _(left, right, **kwargs):
+    def _(left, right, sort=False, rtol=None, atol=None):
         # Cannot sort sparse and dense matrices so ignore sort param
-        _assert_layer_equal(left, right)
+        _assert_layer_equal(left, right, rtol=rtol, atol=atol)
 
     left_dict, right_dict = (
         getattr(left, annotation_attr),
@@ -284,7 +319,7 @@ def assert_multidimensional_annotation_equal(
     for left_key, left_value in left_dict.items():
         try:
             _assert_multidimensional_value_equal(
-                left_value, right_dict[left_key], sort=sort
+                left_value, right_dict[left_key], sort=sort, rtol=rtol, atol=atol
             )
         except AssertionError as e:
             e.add_note(f"Failing key: {left_key}")
@@ -294,7 +329,12 @@ def assert_multidimensional_annotation_equal(
         for mod_name, modality in left.mod.items():
             try:
                 assert_multidimensional_annotation_equal(
-                    annotation_attr, modality, right[mod_name], sort=sort
+                    annotation_attr,
+                    modality,
+                    right[mod_name],
+                    sort=sort,
+                    rtol=rtol,
+                    atol=atol,
                 )
             except AssertionError as e:
                 e.add_note(f"Failing modality: {mod_name}")
@@ -307,21 +347,37 @@ def assert_annotation_objects_equal(
     check_data=True,
     sort=True,
     promote_precision=False,
+    rtol=None,
+    atol=None,
 ):
     left, right = _read_if_needed(left), _read_if_needed(right)
     _assert_same_annotation_object_class(left, right)
     assert_shape_equal(left, right)
     assert_annotation_frame_equal(
-        "obs", left, right, sort=sort, promote_precicion=promote_precision
+        "obs",
+        left,
+        right,
+        sort=sort,
+        promote_precicion=promote_precision,
+        rtol=rtol,
+        atol=atol,
     )
     assert_annotation_frame_equal(
-        "var", left, right, sort=sort, promote_precicion=promote_precision
+        "var",
+        left,
+        right,
+        sort=sort,
+        promote_precicion=promote_precision,
+        rtol=rtol,
+        atol=atol,
     )
     for slot in ("varm", "obsm"):
         try:
-            assert_multidimensional_annotation_equal(slot, left, right, sort=sort)
+            assert_multidimensional_annotation_equal(
+                slot, left, right, sort=sort, rtol=rtol, atol=atol
+            )
         except AssertionError as e:
             e.add_note(f"Failing multidimensional slot: {slot}")
             raise
     if check_data:
-        assert_layers_equal(left, right)
+        assert_layers_equal(left, right, rtol=rtol, atol=atol)
